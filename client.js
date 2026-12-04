@@ -896,6 +896,25 @@ html[${HTML_RTL}] :is(.katex, .katex-display, math) {
           event.preventDefault()
           updatePrefs({ enabled: !prefs.enabled })
         }
+        // Set the direction BEFORE the character lands, so the first key of a
+        // fresh draft inserts on the correct side: English on the right (LTR),
+        // Persian on the left (RTL). `event.data` carries the incoming text.
+        const onBeforeInput = event => {
+          if (!prefs.enabled) return
+          const target = event.target
+          if (!(target instanceof Element)) return
+          const surface = target.closest(INPUT_SELECTOR)
+          if (!(surface instanceof HTMLElement)) return
+          if (surface.closest(SKIP_SELECTOR) !== null) return
+          const incoming = typeof event.data === 'string' ? event.data : ''
+          const text = (readInputText(surface).replace(INVISIBLE_RE, '') + incoming).replace(INVISIBLE_RE, '')
+          const dir = directionForText(text, surface.getAttribute('dir'))
+          setDir(surface, dir)
+          for (const block of surface.querySelectorAll(INPUT_BLOCK_SELECTOR)) {
+            if (block.closest(SKIP_SELECTOR) !== null) continue
+            setDir(block, dir)
+          }
+        }
         // A draft's direction follows what is being typed; composition stays
         // untouched so an IME is never interrupted.
         const onInput = event => {
@@ -921,11 +940,13 @@ html[${HTML_RTL}] :is(.katex, .katex-display, math) {
           syncSurface(surface)
         }
         document.addEventListener('keydown', onKeyDown, true)
+        document.addEventListener('beforeinput', onBeforeInput, true)
         document.addEventListener('input', onInput, true)
         document.addEventListener('focusin', onFocus, true)
         return () => {
           observer.disconnect()
           document.removeEventListener('keydown', onKeyDown, true)
+          document.removeEventListener('beforeinput', onBeforeInput, true)
           document.removeEventListener('input', onInput, true)
           document.removeEventListener('focusin', onFocus, true)
           if (frame !== 0) {

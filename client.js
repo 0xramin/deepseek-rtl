@@ -466,7 +466,6 @@ html[${HTML_RTL}] :is(.katex, .katex-display, math) {
      * @returns 'rtl' or 'ltr'.
      */
     function directionForText(text, current) {
-      if (prefs.force) return 'rtl'
       if (RTL_RE.test(text)) return 'rtl'
       if (LATIN_LETTER_RE.test(text)) return 'ltr'
       return current === 'rtl' || current === 'ltr' ? current : 'rtl'
@@ -896,17 +895,14 @@ html[${HTML_RTL}] :is(.katex, .katex-display, math) {
           event.preventDefault()
           updatePrefs({ enabled: !prefs.enabled })
         }
-        // Set the direction BEFORE the character lands, so the first key of a
-        // fresh draft inserts on the correct side: English on the right (LTR),
-        // Persian on the left (RTL). `event.data` carries the incoming text.
-        const onBeforeInput = event => {
-          if (!prefs.enabled) return
-          const target = event.target
-          if (!(target instanceof Element)) return
-          const surface = target.closest(INPUT_SELECTOR)
-          if (!(surface instanceof HTMLElement)) return
-          if (surface.closest(SKIP_SELECTOR) !== null) return
-          const incoming = typeof event.data === 'string' ? event.data : ''
+        /**
+         * Apply the direction that `incoming` text would produce, before it is
+         * inserted. Writing it ahead of the insertion is what puts the caret on
+         * the correct side for the FIRST key of a fresh draft.
+         * @param surface - the editable surface.
+         * @param incoming - the text about to be inserted (may be empty).
+         */
+        const predictDirection = (surface, incoming) => {
           const text = (readInputText(surface).replace(INVISIBLE_RE, '') + incoming).replace(INVISIBLE_RE, '')
           const dir = directionForText(text, surface.getAttribute('dir'))
           setDir(surface, dir)
@@ -914,6 +910,30 @@ html[${HTML_RTL}] :is(.katex, .katex-display, math) {
             if (block.closest(SKIP_SELECTOR) !== null) continue
             setDir(block, dir)
           }
+        }
+        // Keydown is the most dependable pre-insertion signal: `event.key` is
+        // the character the user is about to type, whatever the keyboard layout.
+        const onKeydownDirection = event => {
+          if (!prefs.enabled) return
+          if (event.ctrlKey || event.metaKey || event.altKey) return
+          if (typeof event.key !== 'string' || event.key.length !== 1) return
+          const target = event.target
+          if (!(target instanceof Element)) return
+          const surface = target.closest(INPUT_SELECTOR)
+          if (!(surface instanceof HTMLElement)) return
+          if (surface.closest(SKIP_SELECTOR) !== null) return
+          predictDirection(surface, event.key)
+        }
+        // Beforeinput is a second chance for paste/IME paths where keydown did
+        // not predict the text; `event.data` carries the inserted string.
+        const onBeforeInput = event => {
+          if (!prefs.enabled) return
+          const target = event.target
+          if (!(target instanceof Element)) return
+          const surface = target.closest(INPUT_SELECTOR)
+          if (!(surface instanceof HTMLElement)) return
+          if (surface.closest(SKIP_SELECTOR) !== null) return
+          predictDirection(surface, typeof event.data === 'string' ? event.data : '')
         }
         // A draft's direction follows what is being typed; composition stays
         // untouched so an IME is never interrupted.
@@ -940,12 +960,14 @@ html[${HTML_RTL}] :is(.katex, .katex-display, math) {
           syncSurface(surface)
         }
         document.addEventListener('keydown', onKeyDown, true)
+        document.addEventListener('keydown', onKeydownDirection, true)
         document.addEventListener('beforeinput', onBeforeInput, true)
         document.addEventListener('input', onInput, true)
         document.addEventListener('focusin', onFocus, true)
         return () => {
           observer.disconnect()
           document.removeEventListener('keydown', onKeyDown, true)
+          document.removeEventListener('keydown', onKeydownDirection, true)
           document.removeEventListener('beforeinput', onBeforeInput, true)
           document.removeEventListener('input', onInput, true)
           document.removeEventListener('focusin', onFocus, true)

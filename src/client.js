@@ -41,7 +41,8 @@ window.__ModuleLoader__.load({
     const RTL_RE = /[\u0591-\u07FF\u08A0-\u08FF\uFB1D-\uFDFD\uFE70-\uFEFC]/
     /** Latin letters and digits: the counterweight a right-to-left block is measured against. */
     const LATIN_RE = /[A-Za-z0-9]/
-    const STRONG_RE = /[A-Za-z\u0591-\u07FF\u08A0-\u08FF\uFB1D-\uFDFD\uFE70-\uFEFC]/
+    /** Latin letters only: a digit in a draft is directionally neutral. */
+    const LATIN_LETTER_RE = /[A-Za-z]/
     const INVISIBLE_RE = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g
 
     /** The header panel's width and the smallest gap it keeps from a window edge. */
@@ -451,22 +452,22 @@ html[${HTML_RTL}] :is(.katex, .katex-display, math) {
     }
 
     /**
-     * Resolve an editable surface's direction as you type. Unlike a paragraph,
-     * a draft is judged by its first strong character only, so an English
-     * sentence in a Persian conversation does not jump the caret.
+     * Resolve an editable surface's direction as you type.
      *
-     * A draft with no letter yet — a fresh composer, or one holding only
-     * digits and punctuation — keeps the direction it already has, so the caret
-     * does not hop to the other edge on the first key. A fresh composer starts
-     * right-to-left: that is the text this page exists to write.
+     * A draft follows the scripts it actually contains, not its first letter:
+     * any Persian/Arabic letter makes it right-to-left (so typing an English
+     * word first no longer locks the whole draft to left-to-right), a draft
+     * with only Latin letters and digits reads left-to-right, and a draft with
+     * no letter keeps the direction it already has — a fresh composer starts
+     * right-to-left, and the caret does not hop on the first key.
      * @param element - the editable surface.
      * @returns 'rtl' or 'ltr'.
      */
     function directionForInput(element) {
       if (prefs.force) return 'rtl'
       const text = readInputText(element).replace(INVISIBLE_RE, '')
-      const first = STRONG_RE.exec(text)
-      if (first !== null) return RTL_RE.test(first[0]) ? 'rtl' : 'ltr'
+      if (RTL_RE.test(text)) return 'rtl'
+      if (LATIN_LETTER_RE.test(text)) return 'ltr'
       const current = element.getAttribute('dir')
       return current === 'rtl' || current === 'ltr' ? current : 'rtl'
     }

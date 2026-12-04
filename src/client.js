@@ -33,6 +33,8 @@ window.__ModuleLoader__.load({
     const BLOCK_SELECTOR = 'p,li,blockquote,ul,ol,h1,h2,h3,h4,h5,h6,dd,dt,td,th,figcaption,summary,[data-message-bubble]'
     /** Editable text surfaces: the composer (Lexical), textareas, rich editors. */
     const INPUT_SELECTOR = '[data-composer-input],textarea,[contenteditable="true"]'
+    /** Block elements inside an editable surface, whose direction Lexical would otherwise pin to `dir="auto"`. */
+    const INPUT_BLOCK_SELECTOR = 'p,h1,h2,h3,h4,h5,h6,li,blockquote'
     /** Content that keeps its own direction: code, math, and anything opted out. */
     const SKIP_SELECTOR = 'pre,code,kbd,samp,.katex,.katex-display,math,[data-dsh-rtl-skip]'
     /** The conversation transcript, published by the Chat view. */
@@ -430,14 +432,14 @@ html[${HTML_RTL}] :is(.katex, .katex-display, math) {
       for (const scope of document.querySelectorAll(SCOPE_SELECTOR)) scanElement(scope)
     }
 
-    /** Give editable surfaces their own first-strong-character direction. */
+    /** Give every editable surface — and its inner blocks — a direction. */
     function syncInputs() {
       for (const element of document.querySelectorAll(INPUT_SELECTOR)) {
         if (!(element instanceof HTMLElement)) continue
         if (element.closest(SKIP_SELECTOR) !== null) continue
         // A direction the host set itself is not ours to rewrite.
         if (element.hasAttribute('dir') && !element.hasAttribute(MARK)) continue
-        setDir(element, directionForInput(element))
+        syncSurface(element)
       }
     }
 
@@ -452,24 +454,49 @@ html[${HTML_RTL}] :is(.katex, .katex-display, math) {
     }
 
     /**
-     * Resolve an editable surface's direction as you type.
+     * Resolve a draft's direction from the scripts it actually contains.
      *
-     * A draft follows the scripts it actually contains, not its first letter:
-     * any Persian/Arabic letter makes it right-to-left (so typing an English
-     * word first no longer locks the whole draft to left-to-right), a draft
-     * with only Latin letters and digits reads left-to-right, and a draft with
-     * no letter keeps the direction it already has — a fresh composer starts
-     * right-to-left, and the caret does not hop on the first key.
+     * Any Persian/Arabic letter makes it right-to-left (so typing an English
+     * word first no longer locks the whole draft to left-to-right); a draft
+     * with only Latin letters reads left-to-right; a draft with no letter keeps
+     * the direction it already has — a fresh surface starts right-to-left, and
+     * the caret does not hop on the first key.
+     * @param text - the draft text, direction marks already removed.
+     * @param current - the element's current `dir`, if any.
+     * @returns 'rtl' or 'ltr'.
+     */
+    function directionForText(text, current) {
+      if (prefs.force) return 'rtl'
+      if (RTL_RE.test(text)) return 'rtl'
+      if (LATIN_LETTER_RE.test(text)) return 'ltr'
+      return current === 'rtl' || current === 'ltr' ? current : 'rtl'
+    }
+
+    /**
+     * Resolve an editable surface's direction.
      * @param element - the editable surface.
      * @returns 'rtl' or 'ltr'.
      */
     function directionForInput(element) {
-      if (prefs.force) return 'rtl'
-      const text = readInputText(element).replace(INVISIBLE_RE, '')
-      if (RTL_RE.test(text)) return 'rtl'
-      if (LATIN_LETTER_RE.test(text)) return 'ltr'
-      const current = element.getAttribute('dir')
-      return current === 'rtl' || current === 'ltr' ? current : 'rtl'
+      return directionForText(readInputText(element).replace(INVISIBLE_RE, ''), element.getAttribute('dir'))
+    }
+
+    /**
+     * Apply a direction to one editable surface and to every block inside it.
+     *
+     * Lexical reconciles its paragraphs back to `dir="auto"` after every edit,
+     * so the contenteditable root alone is not enough: each block must carry the
+     * resolved direction too, or a mixed draft keeps Lexical's first-strong
+     * auto-direction and the caret stays on the Latin side.
+     * @param element - the editable surface.
+     */
+    function syncSurface(element) {
+      setDir(element, directionForInput(element))
+      for (const block of element.querySelectorAll(INPUT_BLOCK_SELECTOR)) {
+        if (block.closest(SKIP_SELECTOR) !== null) continue
+        const text = (block.textContent === null ? '' : block.textContent).replace(INVISIBLE_RE, '')
+        setDir(block, directionForText(text, block.getAttribute('dir')))
+      }
     }
 
     /** Restore every element this plugin changed. */
@@ -879,14 +906,28 @@ html[${HTML_RTL}] :is(.katex, .katex-display, math) {
           if (!(surface instanceof HTMLElement)) return
           if (surface.closest(SKIP_SELECTOR) !== null) return
           if (surface.hasAttribute('dir') && !surface.hasAttribute(MARK)) return
-          setDir(surface, directionForInput(surface))
+          syncSurface(surface)
+        }
+        // Re-assert the direction when focus lands on a surface, before any
+        // text arrives: Lexical resets paragraphs to dir="auto" while idle.
+        const onFocus = event => {
+          if (!prefs.enabled) return
+          const target = event.target
+          if (!(target instanceof Element)) return
+          const surface = target.closest(INPUT_SELECTOR)
+          if (!(surface instanceof HTMLElement)) return
+          if (surface.closest(SKIP_SELECTOR) !== null) return
+          if (surface.hasAttribute('dir') && !surface.hasAttribute(MARK)) return
+          syncSurface(surface)
         }
         document.addEventListener('keydown', onKeyDown, true)
         document.addEventListener('input', onInput, true)
+        document.addEventListener('focusin', onFocus, true)
         return () => {
           observer.disconnect()
           document.removeEventListener('keydown', onKeyDown, true)
           document.removeEventListener('input', onInput, true)
+          document.removeEventListener('focusin', onFocus, true)
           if (frame !== 0) {
             window.cancelAnimationFrame(frame)
             frame = 0

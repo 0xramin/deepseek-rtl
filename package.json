@@ -15,11 +15,11 @@
   "author": "Ramin Mahmoodi",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ramin-mahmoodi/deepseek-rtl.git"
+    "url": "git+https://github.com/0xramin/deepseek-rtl.git"
   },
-  "homepage": "https://github.com/ramin-mahmoodi/deepseek-rtl#readme",
+  "homepage": "https://github.com/0xramin/deepseek-rtl#readme",
   "bugs": {
-    "url": "https://github.com/ramin-mahmoodi/deepseek-rtl/issues"
+    "url": "https://github.com/0xramin/deepseek-rtl/issues"
   },
   "type": "module",
   "engines": {
